@@ -18,6 +18,38 @@ real skin texture, natural hair strands with flyaways, real props, real environm
 Do **not** rely on "ar 4:5" inside the creative text — agy honours it inconsistently.
 Always set the size with the script's `--width`/`--height`. See `agy-cli.md`.
 
+## Text, colours and fonts
+
+These worked first time on agy 1.5.26 (2026-12-09), one run each:
+
+- **Exact text**: put every line in quotes and say it must be spelled exactly, with no
+  extra text. Three Traditional Chinese lines (「山嵐咖啡」「盛大開幕 12.20 SAT」 and a
+  street address) came out character-perfect.
+- **Brand colours**: give hex codes per element ("background exactly hex #0B3D91",
+  "bars filled exactly hex #F2C94C"). The background measured #0B3C90, a JPEG-level
+  difference. Ask for flat colour and no gradients when the hex must be measurable.
+- **Fonts**: name the family and weight per text element ("set in Playfair Display
+  Bold", "Inter Regular"). The result looked right by eye; no font check was run.
+
+## Transparent backgrounds
+
+Ask for "a fully transparent background (real alpha channel, no white or checkerboard
+background)" and keep `--out` as `.png`. Check `alpha: true` in the JSON; it shows the
+file has an alpha channel, not that the background is clear. The pixels under alpha 0
+hold grey noise, so preview the file on a checkerboard or in a viewer that honours alpha
+before judging the cut-out.
+
+## Reference-guided edits
+
+To change part of an existing image, pass it with `--ref` (and `--refs-dir` for its
+folder), request its own size, and write the prompt as an edit: name each change, quote
+any new text verbatim, and add "keep everything else identical: layout, positions,
+illustration, colours, text sizes". A poster localisation (Chinese to English) changed
+only the text: the untouched illustration differed from the source by 4.8/255 on
+average, the coffee cup moved slightly (18.2/255), the text block 50.9/255. agy
+regenerates the whole picture, so expect small shifts and do not promise a pixel-exact
+edit.
+
 ## Identity preservation with reference images
 
 Use `--ref <path>` (repeatable) plus `--refs-dir <dir>` when the goal is the **same

@@ -1,7 +1,18 @@
 # agy (Antigravity) CLI — image generation reference
 
-Checked against agy 1.2.16 to 1.4.x (`agy --help`, `agy changelog`) and real runs on
+Checked against agy 1.2.16 to 1.5.26 (`agy --help`, `agy changelog`) and real runs on
 Windows 11 and Ubuntu hosts.
+
+## Image model (Nano Banana 3, December 2026)
+
+Google rolled Nano Banana 3 out to Antigravity on 2026-12-08; agents reach it through
+the same built-in image-generation subagent, so nothing in the wrapper's invocation
+changes. agy does not name the model in its output, so a run cannot prove which model
+answered. Eight runs on agy 1.5.26 (2026-12-09) showed the NB3 feature set: native
+transparent PNGs, exact hex colours (background measured #0B3C90 for #0B3D91), named
+fonts, correct Traditional Chinese text, and `--ref` edits that changed only the text.
+Layer splitting and SVG output are API/Flow features and are not reachable through
+agy's image tool.
 
 ## What agy is
 
@@ -65,7 +76,8 @@ level or `.tempmediaStorage/`), then any new top-level image whose name starts w
 (three at once worked) from taking each other's images, and files byte-identical to a
 `--ref` are skipped so a reference copy is never returned as the result.
 
-Timing seen on agy 1.4.1: the image appears about 45–60 s into the run. When agy was
+Timing on agy 1.5.26 (2026-12-09): whole wrapper runs took 44–66 s, eight of eight,
+three in parallel. Timing seen on agy 1.4.1: the image appears about 45–60 s into the run. When agy was
 only told to save to `--out`, its main agent then spent another 1.5–2 minutes trying (and
 being denied) to copy or convert the file; whole runs took 151 s and 203 s. With the
 prompt now saying the wrapper does that work, the next run took 79 s (one sample).
@@ -80,6 +92,11 @@ prompt is unreliable:
 - An explicit "**1024 x 1536 pixels, do not output a square**" request: agy returned a
   genuine native **1024x1536** (correct, no stretch, no pad).
 - 16:9 plates through the image-generator subagent came back as **1376x768** JPEG.
+- agy 1.5.26 (2026-12-09) rendered about one megapixel on fixed canvases: **1344x756**
+  for 16:9, **756x1344** for 9:16, **864x1152** for 3:4 and also for a 4:5 request (agy
+  said its tool offers 3:4 but not 4:5), and **1024x1024** for 1:1. A 1920x1080 or
+  1080x1920 request is therefore a 1.43x upscale; the JSON reports it as `native` and
+  `upscale`.
 
 **Rule: always specify exact `width x height` pixels, forbid the 1024x1024 square
 fallback, and pass `--crop` when the exact size matters.** Ratios are for humans;
@@ -102,6 +119,11 @@ pixels are for agy.
 - agy usually delivers **JPEG bytes**, sometimes under a `.png` name. The script detects
   the real container from the header and, when ffmpeg is available, re-encodes to the
   container `--out` names (`converted: true`).
+- When the prompt asks for a transparent background, agy 1.5.26 delivers a real **RGBA
+  PNG** (one sticker: 66% of pixels alpha 0, 1.1% partial at the edges). ffmpeg
+  crop+scale into a `.png` keeps the alpha; a `.jpg` `--out` drops it, and the JSON then
+  carries `alpha: false` and a warning. The RGB under alpha 0 is grey noise rather than
+  white, so a viewer that ignores alpha shows a grey background.
 - agy's own report of the size is not reliable: one run said "1792 x 1024" for a file
   that was 1376x768. Only the header-read `actual` field counts.
 

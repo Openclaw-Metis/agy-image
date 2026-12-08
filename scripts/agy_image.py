@@ -23,10 +23,16 @@ Prints a single JSON object to stdout:
   "actual":    {"width": 1024, "height": 1536},
   "matched": true,
   "cropped": false,
+  "native":    {"width": 1024, "height": 1536},
+  "upscale": 1.0,
+  "alpha": false,
   "format": "png",
   "source": "brain",
   "agy_report": "…last line agy printed…"
 }
+`native` is the size agy delivered, `upscale` how far --crop scaled it up (1.0 when
+it was not enlarged), and `alpha` whether the delivered file has an alpha channel
+(read from the header: a channel can still be fully opaque).
 Failures carry "status": "failed", an "error_kind" and a "hint".
 
 Auth / permissions:
@@ -160,6 +166,41 @@ def detect_image(path: pathlib.Path) -> Tuple[Optional[str], Optional[Tuple[int,
     return None, None
 
 
+def has_alpha(path: pathlib.Path) -> Optional[bool]:
+    """True if the file has an alpha channel (PNG RGBA/GA/tRNS, WebP alpha); None if unknown.
+
+    Header-only on purpose: decoding pixels would need PIL or a PNG unfilter, and the
+    caller only needs to know whether transparency survived the container.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        if len(data) > 25 and data[25] in (4, 6):  # IHDR colour type: grey+alpha, RGBA
+            return True
+        pos = 8
+        while pos + 8 <= len(data):
+            length = struct.unpack(">I", data[pos:pos + 4])[0]
+            tag = data[pos + 4:pos + 8]
+            if tag == b"tRNS":
+                return True
+            if tag in (b"IDAT", b"IEND"):  # tRNS must come before the image data
+                return False
+            pos += 12 + length
+        return False
+    if data[:2] == b"\xff\xd8":
+        return False
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        fmt = data[12:16]
+        if fmt == b"VP8X" and len(data) > 20:
+            return bool(data[20] & 0x10)
+        if fmt == b"VP8L" and len(data) > 24:
+            return bool((int.from_bytes(data[21:25], "little") >> 28) & 1)
+        return False
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # Prompt composition                                                           #
 # --------------------------------------------------------------------------- #
@@ -228,8 +269,8 @@ def compose_prompt(
 # --------------------------------------------------------------------------- #
 # ffmpeg encode / size enforcement                                             #
 # --------------------------------------------------------------------------- #
-def crop_filter(size: Tuple[int, int], target_w: int, target_h: int) -> str:
-    """Center-crop to the target aspect, then scale to the exact target size."""
+def crop_box(size: Tuple[int, int], target_w: int, target_h: int) -> Tuple[int, int, int, int]:
+    """Largest centred (width, height, x, y) region of `size` with the target aspect."""
     aw, ah = size
     target_aspect = target_w / target_h
     if aw / ah > target_aspect:
@@ -238,9 +279,23 @@ def crop_filter(size: Tuple[int, int], target_w: int, target_h: int) -> str:
     else:
         cw = aw
         ch = round(aw / target_aspect)
-    x = (aw - cw) // 2
-    y = (ah - ch) // 2
+    return cw, ch, (aw - cw) // 2, (ah - ch) // 2
+
+
+def crop_filter(size: Tuple[int, int], target_w: int, target_h: int) -> str:
+    """Center-crop to the target aspect, then scale to the exact target size."""
+    cw, ch, x, y = crop_box(size, target_w, target_h)
     return f"crop={cw}:{ch}:{x}:{y},scale={target_w}:{target_h}"
+
+
+def upscale_factor(size: Tuple[int, int], target_w: int, target_h: int) -> float:
+    """How far crop+scale enlarges agy's pixels; 1.0 when it only crops or shrinks.
+
+    agy's image tool renders about one megapixel (1344x756 for 16:9 on agy 1.5.26), so a
+    1920x1080 request is an upscale, which callers need to know about.
+    """
+    cw, ch, _, _ = crop_box(size, target_w, target_h)
+    return max(1.0, round(max(target_w / cw, target_h / ch), 2))
 
 
 def ffmpeg_encode(src: pathlib.Path, dst: pathlib.Path, vf: Optional[str] = None) -> bool:
@@ -621,6 +676,8 @@ def generate(args: argparse.Namespace, cmd: List[str], run_dir: str,
         log(f"[agy-image] recovered image from brain folder: {found}")
 
     fmt, size = detect_image(found)
+    native_size = size
+    source_alpha = has_alpha(found)
     cropped = False
     converted = False
     expected_fmt = CONTAINER_BY_SUFFIX.get(out_path.suffix.lower())
@@ -641,6 +698,10 @@ def generate(args: argparse.Namespace, cmd: List[str], run_dir: str,
         shutil.copy2(found, out_path)
 
     fmt, size = detect_image(out_path)
+    out_alpha = has_alpha(out_path)
+    if source_alpha and out_alpha is False:
+        warnings.append(f"agy's image had an alpha channel that the {out_path.suffix} --out "
+                        "cannot keep; use a .png --out for transparency")
     result: Dict[str, Any] = {
         "status": "completed",
         "out": str(out_path),
@@ -649,6 +710,11 @@ def generate(args: argparse.Namespace, cmd: List[str], run_dir: str,
         "matched": bool(size and size == (args.width, args.height)),
         "cropped": cropped,
         "converted": converted,
+        "native": ({"width": native_size[0], "height": native_size[1]}
+                   if native_size else None),
+        "upscale": (upscale_factor(native_size, args.width, args.height)
+                    if cropped and native_size else (1.0 if native_size else None)),
+        "alpha": out_alpha,
         "format": fmt,
         "source": source,
         "brain_source": brain_source,

@@ -6,9 +6,9 @@ primary_structure_pattern: Tool Wrapper
 
 lifecycle:
   created: 2026-05-30
-  last_revised: 2026-10-20
+  last_revised: 2026-12-09
   review_interval_days: 90
-  next_review_due: 2027-01-18
+  next_review_due: 2027-03-09
 
 support:
   hosts:
