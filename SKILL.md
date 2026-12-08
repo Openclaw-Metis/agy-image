@@ -1,10 +1,8 @@
 ---
 name: agy-image
-description: "Generate images locally with the agy (Antigravity) CLI in print mode — reliable exact-pixel sizing, recovery of images agy leaves in its brain folder, and optional character-reference consistency. Use when the user asks to make an image with agy or Antigravity — 觸發: 'agy 生圖', '用 agy 生成圖片', '用 antigravity cli 生圖', 'agy 畫一張圖', 'antigravity 出圖', '用 agy 跑張圖'. Not for: editing or analysing an existing image, or non-agy image generation. Output: a PNG at the exact requested pixel size, dimensions verified, attached inline."
-version: 2026.10.20
-homepage: https://github.com/Openclaw-Metis/agy-image
+description: "Generate images locally with the agy (Antigravity) CLI in print mode — reliable exact-pixel sizing, recovery of images agy leaves in its brain folder, transparent-background PNGs, optional character-reference consistency, and reference-guided edits (change only the text, a colour or one object). Use when the user asks to make or rework an image with agy or Antigravity — 觸發: 'agy 生圖', '用 agy 生成圖片', '用 antigravity cli 生圖', 'agy 畫一張圖', 'antigravity 出圖', '用 agy 跑張圖', '用 agy 改這張圖的文字'. Not for: analysing an image, editing a photo without agy, or non-agy image generation. Output: a PNG at the exact requested pixel size, dimensions verified, attached inline."
 license: MIT
-metadata: {"author":"Openclaw-Metis","language":"en","category":"image-generation","short-description":"Exact-pixel image generation through the local agy (Antigravity) CLI, with brain-folder recovery","openclaw":{"requires":{"bins":["agy"]}}}
+metadata: {"author":"Openclaw-Metis","version":"2026.12.9","homepage":"https://github.com/Openclaw-Metis/agy-image","language":"en","category":"image-generation","short-description":"Exact-pixel image generation through the local agy (Antigravity) CLI, with brain-folder recovery","openclaw":{"homepage":"https://github.com/Openclaw-Metis/agy-image","requires":{"bins":["agy"]}}}
 ---
 
 # Agy Image (Antigravity CLI)
@@ -25,17 +23,20 @@ hand the request back to the user or to that backend's skill.
 <decision_boundary>
 Use when:
 - The user asks to generate an image *with agy / Antigravity* (e.g. "用 agy 生圖", "agy 畫一張").
-- The user wants on-machine generation with an exact pixel size, or character
-  consistency from local reference images, via agy.
+- The user wants on-machine generation with an exact pixel size, a transparent
+  background, or character consistency from local reference images, via agy.
+- The user asks agy to rework an image it can pass as `--ref` (translate or swap its
+  text, recolour one object, change one element while the rest stays put).
 
 Route elsewhere when:
-- The task is editing or analysing an existing image, or image generation with a
-  different tool (Midjourney, Codex, Krea, …): leave this skill unused and let the
-  matching skill or tool handle it.
+- The task is analysing an image, editing a photo without naming agy, or image
+  generation with a different tool (Midjourney, Codex, Krea, …): leave this skill
+  unused and let the matching skill or tool handle it.
 
 Inputs:
 - A scene/subject prompt; target pixel size (or a ratio to translate to pixels);
-  optional local reference image paths for identity lock; output path.
+  optional local reference image paths for identity lock or as the image to edit;
+  output path.
 
 Successful output:
 - A PNG saved at the requested path whose verified dimensions equal the request
@@ -57,7 +58,9 @@ prompt, runs `agy --print --output-format json` from a fresh empty folder, waits
 the image (agy's `image-generator` subagent often finishes after print mode returns
 and saves into `~/.gemini/antigravity-cli/brain/`), copies it to `--out`, re-encodes it
 to the container `--out` names, verifies the pixels, and prints one JSON object:
-`{ status, out, requested, actual, matched, cropped, converted, format, source, brain_source, conversation_id, agy_report }`.
+`{ status, out, requested, actual, matched, cropped, converted, native, upscale, alpha, format, source, brain_source, conversation_id, agy_report }`.
+`native` is the size agy rendered, `upscale` how far `--crop` enlarged it (1.0 means no
+enlargement), and `alpha` whether the delivered file has an alpha channel.
 
 ## Why this skill exists — the sizing trap and the brain folder
 
@@ -74,7 +77,7 @@ agy is reliable with explicit `--width`/`--height`, not ratios. Common targets:
 
 | Ratio | Use case | Pixels (`--width --height`) |
 |-------|----------|------------------------------|
-| 9:16  | Stories / reels, full-screen portrait | `1024 1536` (or `576 1024`) |
+| 9:16  | Stories / reels, full-screen portrait | `1080 1920` (or `576 1024`) |
 | 4:5   | IG feed portrait (recommended)        | `1024 1280` |
 | 2:3   | Tall portrait                          | `1024 1536` |
 | 1:1   | Square feed post                       | `1024 1024` |
@@ -82,8 +85,11 @@ agy is reliable with explicit `--width`/`--height`, not ratios. Common targets:
 | 16:9  | Landscape / banner / video plate       | `1536 864` or `1920 1080` |
 
 If the user gives only a ratio, pick the matching row, state the pixels you chose,
-then generate. agy often renders its own native size (16:9 came back as 1376x768),
-so pass `--crop` whenever the exact size matters; it center-crops and scales.
+then generate. agy renders about one megapixel on a few fixed canvases (agy 1.5.26:
+1344x756 for 16:9, 756x1344 for 9:16, 864x1152 for 3:4 and also for 4:5, 1024x1024 for
+1:1), so pass `--crop` whenever the exact size matters; it center-crops and scales.
+Sizes above the canvas, such as 1920x1080, are upscaled: the JSON `upscale` field says
+by how much.
 
 <workflow>
 Step 0: Confirm request and resolve sizing
@@ -101,17 +107,21 @@ Step 1: Compose the prompt and references
   reference with `--ref` (and `--refs-dir` for the folder) plus a short `--subject-anchor`.
   The script forbids the square fallback, tells agy to run nothing else, and hands the
   reference paths straight to the image tool.
+  For a transparent background, ask for it in the prompt and keep a `.png` `--out`.
+  To rework an image, pass it as the `--ref`, name exactly what changes (quote new text
+  verbatim) and state that everything else stays identical.
 - Input: Scene description, reference image paths, subject anchor.
 - Output: A ready script invocation; optionally inspect it first with `--dry-run` (no quota).
 - Validation: With references, describe only scene, wardrobe, lighting, mood and pose, and
-  leave face, ethnicity, skin tone and existing hair to the reference; the rules are in the [prompt and identity guide](references/prompt-guide.md).
+  leave face, ethnicity, skin tone and existing hair to the reference; text, hex colour,
+  font, transparency and edit wording follow the [prompt and identity guide](references/prompt-guide.md).
 
 Step 2: Generate via the wrapper script
 - Action: Run the resolved command through the [agy_image.py wrapper script](scripts/agy_image.py)
-  with `--crop`. A run takes about 2–4 minutes plus up to `--wait-seconds` (240 s) of
-  polling, so start it as a background job when the host's command timeout is shorter
-  than 10 minutes. Run images one at a time, or at most three in parallel with distinct
-  `--out` names. If the command itself errors or the host kills it, report that and
+  with `--crop`. A run takes about one minute on agy 1.5.x (2–4 minutes on older builds)
+  plus up to `--wait-seconds` (240 s) of polling, so start it as a background job when
+  the host's command timeout is shorter than 10 minutes. Run images one at a time, or at
+  most three in parallel with distinct `--out` names. If the command itself errors or the host kills it, report that and
   re-run once; do not describe an image you have not verified.
 - Input: The composed invocation from Step 1.
 - Output: A single JSON object on stdout and an image at `--out`.
@@ -122,10 +132,14 @@ Step 3: Read the JSON and verify or recover
   `--crop` and `--overwrite`, and if it still does not match, stop and report the actual
   size. On `failed`, act on `error_kind` with the table below and quote
   `agy_stdout_tail` / `agy_stderr_tail`; per-kind detail is in the [troubleshooting guide](references/troubleshooting.md).
+  When transparency was requested, check `alpha`: if it is false, re-run once with
+  "fully transparent background, PNG with alpha" in the prompt, then report the result.
+  `alpha: true` proves the channel exists, not that the background is clear, so look at
+  the image before calling it transparent.
 - Input: The script's JSON result.
 - Output: A confirmed file whose dimensions equal the request, or a reported failure.
-- Validation: `matched` is true and `actual` equals `requested`; a failure report names
-  the `error_kind` and the next step.
+- Validation: `matched` is true and `actual` equals `requested`; a requested transparent
+  background has `alpha: true`; a failure report names the `error_kind` and the next step.
 
 Step 4: Present the result
 - Action: Deliver per the Output contract — attach the file inline and state the actual
@@ -152,7 +166,7 @@ Step 4: Present the result
 When the script completes, always do **both**:
 
 1. **State the actual pixel size** (`{actual.width}x{actual.height}`) and whether it was
-   cropped to fit.
+   cropped to fit; when `upscale` is above 1.0, also state the `native` size agy rendered.
 2. **Attach the PNG inline** so it renders in chat. If the host cannot attach files,
    give the absolute path and say so.
 
@@ -160,20 +174,23 @@ Required response shape:
 
 ```
 Image generated with agy.
-- Size: {actual.width}x{actual.height} (requested {requested.width}x{requested.height})
+- Size: {actual.width}x{actual.height} (requested {requested.width}x{requested.height}; agy rendered {native.width}x{native.height}, upscaled {upscale}x)
 - Reference-locked: yes/no
 [attached: ~/agy_images/out.png]
 ```
 
-Take every stated size from the JSON `actual` field; when `actual` is null, say the size
-could not be verified instead of quoting the request.
+Drop the "agy rendered … upscaled" clause when `upscale` is 1.0. Take every stated size
+from the JSON `actual` and `native` fields; when `actual` is null, say the size could not
+be verified instead of quoting the request.
 
 <output_contract>
 Deliverables, in order:
 1. Result line: completed / failed.
-2. Size line: actual `WxH` vs requested `WxH`, and whether it was cropped.
+2. Size line: actual `WxH` vs requested `WxH`, whether it was cropped, and the native
+   size with the `upscale` factor when it is above 1.0.
 3. The inline attachment (or absolute path + reason if attachment is unsupported).
-4. One line on identity consistency when references were used.
+4. One line on identity consistency when references were used, and one line stating
+   `alpha` when a transparent background was requested.
 
 Rules: report the size from the script JSON `actual` field and nothing else; if `status`
 is `failed`, write "failed", name the `error_kind`, quote the agy tail, and give the next
@@ -205,9 +222,10 @@ modes are in the [prompt and identity guide](references/prompt-guide.md).
 Example 1 — exact-size portrait
 Input: "用 agy 生一張 9:16 的夜景人像。"
 Output:
-- Resolve 9:16 to `--width 1024 --height 1536`, out `~/agy_images/night-portrait.png`.
-- Run `agy_image.py --prompt "…night street portrait…" --width 1024 --height 1536 --out … --crop`.
-- Report: "Size: 1024x1536 (requested 1024x1536), reference-locked: no" + inline attachment.
+- Resolve 9:16 to `--width 1080 --height 1920`, out `~/agy_images/night-portrait.png`.
+- Run `agy_image.py --prompt "…night street portrait…" --width 1080 --height 1920 --out … --crop`.
+- Report: "Size: 1080x1920 (requested 1080x1920; agy rendered 756x1344, upscaled 1.43x),
+  reference-locked: no" + inline attachment.
 
 Example 2 — identity-locked scene
 Input: "用 agy 參考我存的角色圖，生成她在京都和服散步，4:5。"
@@ -221,6 +239,14 @@ Input: "用 agy 出一張 16:9 的影片背景圖。"
 Output:
 - Run with `--width 1920 --height 1080 --crop`; JSON shows `source: "brain"`,
   `converted: true`, `actual` 1920x1080: report the verified size and attach the PNG.
+
+Example 4 — reference-guided edit
+Input: "用 agy 把 poster.png 的中文標題改成英文，其他都不要動。"
+Output:
+- Pass `--ref poster.png --refs-dir <its folder>` at the poster's own size, a new `--out`,
+  and a prompt that quotes the new English text and says the rest stays identical.
+- Report the size and that the run regenerates the whole image, so small shifts outside
+  the edited text are possible; attach the PNG.
 </examples>
 
 ## Maintenance

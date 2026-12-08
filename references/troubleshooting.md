@@ -48,9 +48,22 @@ output tails (`agy_stdout_tail`, `agy_stderr_tail`). Start from the `error_kind`
 - agy ignored the size or used its native canvas. Re-run with `--crop` (and
   `--overwrite`): the script center-crops to the target aspect and scales to exact pixels.
 
+## `upscale` is above 1.0
+- The request is larger than agy's native canvas (1344x756 for 16:9 on agy 1.5.26), so
+  `--crop` enlarged it; the extra pixels are interpolated. Report the `native` size
+  with the result. For more real detail, request the native size instead.
+
 ## JSON `format` is "jpeg" for a `.png` path, or `warning` mentions ffmpeg
 - ffmpeg is missing, so the JPEG bytes were kept. Install ffmpeg (or put it on PATH)
   and re-run; with ffmpeg the file is re-encoded and `converted` is true.
+
+## Transparent background requested but `alpha` is false, or the background looks grey
+- `alpha: false` with a warning about the `--out` suffix: a `.jpg` (or other non-alpha)
+  `--out` dropped agy's transparency. Re-run with a `.png` `--out`.
+- `alpha: false` without that warning: agy rendered an opaque image. Re-run once with
+  "fully transparent background, real alpha channel" in the prompt.
+- `alpha: true` but a viewer shows grey: the pixels under alpha 0 hold grey noise and
+  that viewer ignores alpha. Preview on a checkerboard; the file itself is fine.
 
 ## Reference image seems ignored (face is generic / wrong)
 - Use 1–2 clear front-facing references, not 3+.

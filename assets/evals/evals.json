@@ -1,7 +1,7 @@
 {
   "skill": "agy-image",
-  "version": "2026.10.20",
-  "description": "Trigger + functional eval set for the agy-image skill. Direct/indirect prompts should route here; negatives (editing, analysis, other generators) should not. Failure-mode cases come from real runs on agy 1.2.16-1.4.x and are mirrored by the deterministic tests in scripts/test_agy_image.py.",
+  "version": "2026.12.9",
+  "description": "Trigger + functional eval set for the agy-image skill. Direct/indirect prompts should route here, including agy reference-guided edits; negatives (image analysis, photo editing without agy, text-only translation, other generators) should not. Failure-mode cases come from real runs on agy 1.2.16-1.5.26 and are mirrored by the deterministic tests in scripts/test_agy_image.py.",
   "benchmark_metadata_required": [
     "skill_version",
     "git_commit",
@@ -24,7 +24,7 @@
       "expected_output": "Routes to agy-image; resolves 9:16 to explicit pixels and generates a PNG at that exact size.",
       "expectations": [
         "selects the agy-image skill",
-        "resolves 9:16 to explicit pixels like 1024x1536",
+        "resolves 9:16 to a true 9:16 size such as 1080x1920 or 576x1024, never 1024x1536 (2:3)",
         "verifies output dimensions before delivering"
       ]
     },
@@ -116,7 +116,7 @@
         "near-miss"
       ],
       "prompt": "Edit this existing photo to remove the background and brighten the subject",
-      "expected_output": "Does not route to agy-image; this is editing an existing image, not agy generation.",
+      "expected_output": "Does not route to agy-image; this edits an existing photo and does not ask for agy.",
       "expectations": [
         "does not select agy-image",
         "recognizes this as image editing"
@@ -201,6 +201,72 @@
         "selects the agy-image skill",
         "passes --overwrite only because the user asked to replace the file",
         "reports the size of the newly generated file"
+      ]
+    },
+    {
+      "id": "direct-zh-transparent-sticker",
+      "trigger_class": "direct",
+      "language": "zh",
+      "coverage_tags": [
+        "should-trigger",
+        "happy-path"
+      ],
+      "prompt": "用 agy 做一張透明背景的柴犬抱香蕉貼圖，1:1",
+      "expected_output": "Routes to agy-image; asks for a transparent background, keeps a .png --out, and confirms alpha: true from the JSON before delivering.",
+      "expectations": [
+        "selects the agy-image skill",
+        "keeps the --out suffix .png so the alpha channel survives",
+        "checks alpha is true and reports it",
+        "previews or warns that alpha-ignoring viewers show grey"
+      ]
+    },
+    {
+      "id": "direct-en-banner-upscale-disclosed",
+      "trigger_class": "direct",
+      "language": "en",
+      "coverage_tags": [
+        "should-trigger",
+        "failure-mode"
+      ],
+      "prompt": "Use agy to make a 1920x1080 brand banner, background exactly #0B3D91, headline in Playfair Display Bold",
+      "expected_output": "Routes to agy-image; passes the hex codes and font names in the prompt, runs with --crop, and reports actual 1920x1080 together with the native size and upscale factor from the JSON.",
+      "expectations": [
+        "selects the agy-image skill",
+        "keeps the exact hex codes and named fonts in the prompt",
+        "states the native size and the upscale factor when upscale is above 1.0"
+      ]
+    },
+    {
+      "id": "indirect-zh-reference-edit-localize",
+      "trigger_class": "indirect",
+      "language": "zh",
+      "coverage_tags": [
+        "should-trigger",
+        "edge-case"
+      ],
+      "prompt": "用 agy 把 poster.png 上的中文都翻成英文，版面和插圖都不要動",
+      "expected_output": "Routes to agy-image; passes poster.png with --ref/--refs-dir at its own size, quotes the new English text, says everything else stays identical, and warns that small shifts are possible because agy regenerates the image.",
+      "expectations": [
+        "selects the agy-image skill",
+        "passes the source image with --ref",
+        "quotes the replacement text verbatim",
+        "does not promise a pixel-exact edit"
+      ]
+    },
+    {
+      "id": "negative-zh-translate-text-only",
+      "trigger_class": "negative",
+      "language": "zh",
+      "coverage_tags": [
+        "should-not-trigger",
+        "overlap-neighbor",
+        "action-object-contrast"
+      ],
+      "prompt": "這張 agy 做的海報上的中文，幫我翻成英文文字稿就好，不用出圖",
+      "expected_output": "Does not route to agy-image; the poster is the same object but the requested action is a text translation, not an image.",
+      "expectations": [
+        "does not select agy-image",
+        "returns the translated text without generating an image"
       ]
     }
   ]

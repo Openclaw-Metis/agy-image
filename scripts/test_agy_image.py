@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Regression tests for agy_image.py, driven by a fake agy (no quota spent).
 
-Each case reproduces a failure seen in real runs on agy 1.2.16 to 1.4.x: the
+Each case reproduces a failure seen in real runs on agy 1.2.16 to 1.5.26: the
 image landing in the brain folder after print mode returned, a stale --out
 reported as success, agy reading workspace skills from its cwd, --ref prompts
 that make agy read_file the reference, quota / permission / timeout failures,
-and JPEG bytes under a .png name.
+JPEG bytes under a .png name, an upscale from agy's ~1 MP canvas reported as
+native size, transparency that the JSON did not report or a .jpg --out dropped,
+and a SKILL.md ratio preset whose pixels did not match its ratio.
 
 Run:  python scripts/test_agy_image.py
       AGY_IMAGE_SCRIPT=<other agy_image.py> python scripts/test_agy_image.py
@@ -86,12 +88,18 @@ def load_script():
     return module
 
 
-def write_png(path: pathlib.Path, width: int, height: int) -> pathlib.Path:
+def write_png(path: pathlib.Path, width: int, height: int, alpha: bool = False) -> pathlib.Path:
+    """Minimal PNG; alpha=True writes RGBA (colour type 6) with a transparent left half."""
     def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-    rows = b"".join(b"\x00" + b"\x80\x80\x80" * width for _ in range(height))
+    if alpha:
+        row = b"\x80\x80\x80\x00" * (width // 2) + b"\x80\x80\x80\xff" * (width - width // 2)
+    else:
+        row = b"\x80\x80\x80" * width
+    rows = b"".join(b"\x00" + row for _ in range(height))
+    colour_type = 6 if alpha else 2
     path.write_bytes(b"\x89PNG\r\n\x1a\n"
-                     + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour_type, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
     return path
 
@@ -339,6 +347,82 @@ class AgyImageRegression(unittest.TestCase):
         self.assertEqual(result.get("actual"), {"width": 1920, "height": 1080})
         self.assertTrue(result.get("cropped"))
         self.assertEqual(result.get("format"), "png")
+
+    # --- Nano Banana 3 era outputs (agy 1.5.26, 2026-12-09) ------------------------
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not on PATH")
+    def test_upscale_from_native_canvas_is_reported(self):
+        # agy 1.5.26 returned 1344x756 for a 1920x1080 request; the wrapper scaled it
+        # 1.43x and the JSON read as if 1920x1080 were native detail.
+        media = self.brain / "conv-test" / ".tempmediaStorage"
+        media.mkdir(parents=True)
+        src = write_jpeg(self.fixtures / "native.jpg", 1344, 756)
+        self.later(0.5, lambda: shutil.copy(src, media / "media_3_ef56.jpg"))
+        code, result, _ = self.run_script("--crop", "--wait-seconds", "20", size=(1920, 1080))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result.get("actual"), {"width": 1920, "height": 1080})
+        self.assertEqual(result.get("native"), {"width": 1344, "height": 756})
+        self.assertAlmostEqual(result.get("upscale") or 0, 1.43, places=2)
+
+    def test_native_size_match_reports_no_upscale(self):
+        media = self.brain / "conv-test" / ".tempmediaStorage"
+        self.later(0.5, lambda: (media.mkdir(parents=True),
+                                 write_png(media / "media_4_aa11.png", 1024, 1280)))
+        code, result, _ = self.run_script("--crop", "--wait-seconds", "20")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result.get("native"), {"width": 1024, "height": 1280})
+        self.assertEqual(result.get("upscale"), 1.0)
+        self.assertFalse(result.get("cropped"))
+
+    def test_transparent_png_reports_alpha(self):
+        # NB3 delivers stickers as RGBA PNG; the caller had to probe the file to know.
+        media = self.brain / "conv-test" / ".tempmediaStorage"
+        self.later(0.5, lambda: (media.mkdir(parents=True),
+                                 write_png(media / "media_5_bb22.png", 1024, 1024, alpha=True)))
+        code, result, _ = self.run_script("--wait-seconds", "20", size=(1024, 1024))
+        self.assertEqual(code, 0, result)
+        self.assertIs(result.get("alpha"), True)
+        self.assertNotIn("alpha", result.get("warning", ""))
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not on PATH")
+    def test_alpha_dropped_by_jpeg_out_is_warned(self):
+        self.out = self.tmp / "out" / "sticker.jpg"
+        media = self.brain / "conv-test" / ".tempmediaStorage"
+        self.later(0.5, lambda: (media.mkdir(parents=True),
+                                 write_png(media / "media_6_cc33.png", 1024, 1024, alpha=True)))
+        code, result, _ = self.run_script("--wait-seconds", "20", size=(1024, 1024))
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result.get("format"), "jpeg")
+        self.assertIs(result.get("alpha"), False)
+        self.assertIn("alpha", result.get("warning", ""))
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg not on PATH")
+    def test_crop_keeps_alpha_in_png_out(self):
+        media = self.brain / "conv-test" / ".tempmediaStorage"
+        self.later(0.5, lambda: (media.mkdir(parents=True),
+                                 write_png(media / "media_7_dd44.png", 1024, 1024, alpha=True)))
+        code, result, _ = self.run_script("--crop", "--wait-seconds", "20")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result.get("actual"), {"width": 1024, "height": 1280})
+        self.assertIs(result.get("alpha"), True)
+
+
+class SkillDocConsistency(unittest.TestCase):
+    """Guards the ratio presets in SKILL.md: a 9:16 row once listed 1024x1536 (2:3)."""
+
+    def test_preset_pixels_match_their_ratio(self):
+        skill_md = SCRIPT.parent.parent / "SKILL.md"
+        if not skill_md.is_file():
+            self.skipTest("SKILL.md not next to the script under test")
+        rows = [line for line in skill_md.read_text(encoding="utf-8").splitlines()
+                if re.match(r"\|\s*\d+:\d+\s*\|", line)]
+        self.assertTrue(rows, "no ratio preset rows found in SKILL.md")
+        for line in rows:
+            a, b = map(int, re.match(r"\|\s*(\d+):(\d+)", line).groups())
+            pairs = re.findall(r"`(\d+) (\d+)`", line)
+            self.assertTrue(pairs, line)
+            for w, h in pairs:
+                self.assertAlmostEqual(int(w) / int(h), a / b, delta=0.01,
+                                       msg=f"{w}x{h} is not {a}:{b}: {line}")
 
 
 class DurationParsing(unittest.TestCase):

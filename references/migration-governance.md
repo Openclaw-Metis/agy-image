@@ -74,3 +74,23 @@ Behaviour changes callers may notice:
 Rollback: `git revert` the 2026.10.20 commit, or check out commit `46186a6` in the
 skill folder. Compatibility window: none needed for additive keys; the `--overwrite`
 requirement is documented here and in `SKILL.md`.
+
+### 2026.12.9 (from 2026.10.20, commit bac10b4)
+
+No rename, merge or split; slug, script path and flags unchanged.
+
+Additive (minor): JSON keys `native` (size agy rendered), `upscale` (how far `--crop`
+enlarged it, 1.0 when not enlarged) and `alpha` (whether the delivered file has an
+alpha channel, read from the header). Existing keys keep their meaning.
+
+Behaviour changes callers may notice:
+
+| Change | Why | Caller migration |
+|---|---|---|
+| A `warning` is added when agy's image had alpha and the `--out` container dropped it. | A `.jpg` `--out` silently lost NB3's transparent background. | Use a `.png` `--out` for transparency. |
+| The 9:16 preset is now 1080x1920 (was 1024x1536, which is 2:3). | The preset contradicted its own ratio. | Callers that copied 1024x1536 for 9:16 switch to 1080x1920 or 576x1024. |
+| The skill now accepts agy reference-guided edits (`--ref` of the image to change). | agy 1.5.26 changed only the requested text in a live test. | None; plain photo editing without agy still routes elsewhere. |
+| Frontmatter `version` and `homepage` moved into `metadata` (`metadata.openclaw.homepage` for OpenClaw). | The SkillOps validator only allows `name`, `description`, `license`, `metadata`, `allowed-tools`; OpenClaw reads `metadata.openclaw.homepage` as the Website link. | Tools that read top-level `version` read `metadata.version`. |
+
+Rollback: `git revert` the 2026.12.9 commit, or check out commit `bac10b4` in the
+skill folder.
